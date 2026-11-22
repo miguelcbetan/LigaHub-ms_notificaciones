@@ -8,6 +8,7 @@ import ipaddress
 import logging
 import re
 import sys
+from datetime import datetime
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -18,6 +19,7 @@ from mailer import (
     GmailMailer,
     MailConfigError,
     MailSendError,
+    build_match_created_message,
     build_password_reset_message,
     build_two_factor_message,
     load_logo,
@@ -31,6 +33,41 @@ CODE_PATTERN = re.compile(r"\d{6}")
 ALLOWED_FIELDS = {"email", "code", "expires_minutes"}
 PASSWORD_RESET_FIELDS = {"email", "reset_url", "expires_minutes"}
 MAX_EMAIL_LENGTH = 254
+MATCH_FIELDS = {"destinatarios", "partido"}
+MATCH_REQUIRED = {"equipo_local", "equipo_visitante", "fecha_hora", "torneo", "fase"}
+MATCH_OPTIONAL = {"escenario", "direccion"}
+RECIPIENT_FIELDS = {"email", "nombre"}
+MAX_MATCH_RECIPIENTS = 200
+MAX_TEXT_LENGTH = 255
+
+
+def is_short_text(value, allow_empty: bool = False) -> bool:
+    """Texto de una línea: sin saltos ni caracteres de control (evita inyección de cabeceras)."""
+    return (
+        isinstance(value, str)
+        and len(value) <= MAX_TEXT_LENGTH
+        and (allow_empty or bool(value.strip()))
+        and not any(ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+    )
+
+
+def parse_match_time(value) -> Optional[datetime]:
+    """ISO 8601 con zona horaria (p. ej. 2026-12-06T01:00:00.000Z)."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def is_valid_email(value) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= MAX_EMAIL_LENGTH
+        and EMAIL_PATTERN.fullmatch(value) is not None
+    )
 
 
 def mask_email(address: str) -> str:
@@ -200,6 +237,90 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
 
         app.logger.info("Correo de recuperación enviado a %s", mask_email(recipient))
         return jsonify(message="Correo enviado."), 200
+
+    @app.post("/api/partidos/nuevo")
+    def send_match_created():
+        """HU-GC-06: aviso de nuevo partido a los aficionados de los equipos."""
+        if not settings.api_key or not settings.sender:
+            app.logger.error("Servicio sin EMAIL_SERVICE_API_KEY o GMAIL_SENDER configurados")
+            return error("El servicio de correo no está configurado.", 500)
+
+        client_ip = request.remote_addr or "desconocida"
+        if not limiter.allow(f"ip:{client_ip}", settings.rate_per_ip, settings.rate_window_seconds):
+            return error("Demasiadas solicitudes.", 429)
+
+        provided = request.headers.get("X-Service-Key", "")
+        if not hmac.compare_digest(provided.encode("utf-8"), settings.api_key.encode("utf-8")):
+            app.logger.warning("Solicitud rechazada: clave de servicio inválida")
+            return error("No autorizado.", 401)
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != MATCH_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        recipients = payload["destinatarios"]
+        match = payload["partido"]
+        if (
+            not isinstance(recipients, list)
+            or not 1 <= len(recipients) <= MAX_MATCH_RECIPIENTS
+            or not isinstance(match, dict)
+            or not MATCH_REQUIRED <= set(match) <= MATCH_REQUIRED | MATCH_OPTIONAL
+        ):
+            return error("Cuerpo inválido.", 400)
+
+        match_time = parse_match_time(match["fecha_hora"])
+        texts_ok = all(
+            is_short_text(match[field])
+            for field in MATCH_REQUIRED - {"fecha_hora"}
+        ) and all(
+            match.get(field) is None or is_short_text(match[field], allow_empty=True)
+            for field in MATCH_OPTIONAL
+        )
+        recipients_ok = all(
+            isinstance(item, dict)
+            and set(item) == RECIPIENT_FIELDS
+            and is_valid_email(item["email"])
+            and is_short_text(item["nombre"], allow_empty=True)
+            for item in recipients
+        )
+        if match_time is None or not texts_ok or not recipients_ok:
+            return error("Datos inválidos.", 400)
+
+        # Un correo por destinatario (nadie ve las direcciones de los demás).
+        # Sin límite por destinatario: un aficionado puede recibir varios avisos seguidos.
+        sent = 0
+        failed = 0
+        seen = set()
+        for item in recipients:
+            address = item["email"].lower()
+            if address in seen:
+                continue
+            seen.add(address)
+            try:
+                mailer.send(
+                    build_match_created_message(
+                        to=item["email"],
+                        sender=settings.sender,
+                        recipient_name=item["nombre"],
+                        match=match,
+                        match_time=match_time,
+                        logo_bytes=logo,
+                    )
+                )
+                sent += 1
+            except MailConfigError:
+                app.logger.error("Gmail no está configurado para enviar avisos de partido")
+                return error("El servicio de correo no está configurado.", 500)
+            except MailSendError:
+                failed += 1
+                app.logger.error(
+                    "Gmail no pudo enviar el aviso de partido a %s", mask_email(item["email"])
+                )
+
+        app.logger.info("Aviso de nuevo partido: %d enviados, %d fallidos", sent, failed)
+        if sent == 0:
+            return error("No fue posible enviar los correos.", 502)
+        return jsonify(message="Correos enviados.", enviados=sent, fallidos=failed), 200
 
     return app
 

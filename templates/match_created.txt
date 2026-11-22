@@ -1,0 +1,19 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+Se programó un nuevo partido de un equipo que ya has acompañado:
+
+  {{ equipo_local }} vs {{ equipo_visitante }}
+
+  Torneo:     {{ torneo }}
+  Fase:       {{ fase }}
+  Fecha:      {{ fecha_hora }}
+  Escenario:  {% if escenario %}{{ escenario }}{% if direccion %} ({{ direccion }}){% endif %}{% else %}Por definir{% endif %}
+
+Recibes este aviso porque participaste en partidos anteriores de alguno de estos equipos.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.

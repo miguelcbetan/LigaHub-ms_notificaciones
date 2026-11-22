@@ -112,6 +112,46 @@ def build_password_reset_message(
     return message
 
 
+def build_match_created_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    match: dict,
+    match_time: datetime,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """Aviso de nuevo partido (HU-GC-06): texto plano + HTML con logo opcional."""
+    context = {
+        "nombre": recipient_name,
+        "equipo_local": match["equipo_local"],
+        "equipo_visitante": match["equipo_visitante"],
+        "fecha_hora": format_request_time(match_time),
+        "torneo": match["torneo"],
+        "fase": match["fase"],
+        "escenario": match.get("escenario"),
+        "direccion": match.get("direccion"),
+        "has_logo": logo_bytes is not None,
+    }
+
+    message = EmailMessage()
+    message["To"] = to
+    message["From"] = sender
+    message["Subject"] = (
+        f"Nuevo partido: {match['equipo_local']} vs {match['equipo_visitante']}"
+    )
+
+    message.set_content(_text_env.get_template("match_created.txt").render(**context))
+    message.add_alternative(
+        _html_env.get_template("match_created.html").render(**context),
+        subtype="html",
+    )
+    if logo_bytes is not None:
+        html_part = message.get_payload()[1]
+        html_part.add_related(logo_bytes, "image", "png", cid="<logo>")
+
+    return message
+
+
 def load_logo() -> Optional[bytes]:
     try:
         with open(LOGO_FILE, "rb") as handle:

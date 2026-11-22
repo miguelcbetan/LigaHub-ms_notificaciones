@@ -30,6 +30,18 @@ Seguridad: clave compartida comparada en tiempo constante, límite de envíos po
 
 Respuestas y mecanismo de autenticación: los mismos códigos HTTP y la misma clave compartida que `POST /api/2fa/send`. Los límites por IP y destinatario también aplican a esta ruta y se comparten con 2FA. El servicio no genera, valida ni registra el token ni la URL de recuperación; en los logs solo aparece el destinatario enmascarado.
 
+`POST /api/partidos/nuevo` (HU-GC-06, lo llama ms-business al crear un partido)
+
+| Elemento | Valor |
+|---|---|
+| Cabecera obligatoria | `X-Service-Key: <EMAIL_SERVICE_API_KEY>` |
+| Cuerpo (JSON) | `{"destinatarios":[{"email":"ana@dominio.com","nombre":"Ana"}],"partido":{"equipo_local":"Once Caldas","equipo_visitante":"Manizales FC","fecha_hora":"2026-12-06T01:00:00.000Z","torneo":"Copa Caldas","fase":"Grupo A","escenario":"Estadio Palogrande","direccion":"Cra 23"}}` |
+| `destinatarios` | entre 1 y 200; `email` con formato de correo, `nombre` texto (puede ir vacío) |
+| `partido` | `fecha_hora` ISO 8601 con zona; `escenario` y `direccion` opcionales o `null` ("Por definir") |
+| Respuesta 200 | `{"message":"Correos enviados.","enviados":2,"fallidos":0}` |
+
+Se envía un correo por destinatario (nadie ve las direcciones de los demás) y se omiten los repetidos. Aplica el límite por IP, pero no el de destinatario. Responde 502 si no se pudo enviar ninguno.
+
 ## Estructura
 
 ```
