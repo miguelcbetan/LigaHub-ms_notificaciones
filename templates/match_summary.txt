@@ -1,0 +1,23 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+Finalizó el partido que seguías. Así quedó:
+
+  {{ equipo_local }} {{ goles_local }} - {{ goles_visitante }} {{ equipo_visitante }}
+
+  Torneo:     {{ torneo or "—" }}
+  Fase:       {{ fase or "—" }}
+  Fecha:      {{ fecha_hora }}
+  Escenario:  {{ escenario or "Sin escenario asignado" }}
+
+Goles:
+{% for gol in goles %}  {{ "%3d" | format(gol.minuto) }}'  {{ gol.jugador }} ({{ gol.equipo }})
+{% else %}  El partido terminó sin goles.
+{% endfor %}
+Recibes este resumen porque tienes una boleta o una apuesta para este partido.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.

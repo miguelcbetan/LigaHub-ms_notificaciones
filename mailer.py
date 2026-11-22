@@ -152,6 +152,103 @@ def build_match_created_message(
     return message
 
 
+def _build_templated_message(
+    to: str,
+    sender: str,
+    subject: str,
+    template: str,
+    context: dict,
+    logo_bytes: Optional[bytes],
+) -> EmailMessage:
+    """Texto plano (`<template>.txt`) + HTML (`<template>.html`) con logo opcional."""
+    context = {**context, "has_logo": logo_bytes is not None}
+    message = EmailMessage()
+    message["To"] = to
+    message["From"] = sender
+    message["Subject"] = subject
+
+    message.set_content(_text_env.get_template(f"{template}.txt").render(**context))
+    message.add_alternative(
+        _html_env.get_template(f"{template}.html").render(**context),
+        subtype="html",
+    )
+    if logo_bytes is not None:
+        html_part = message.get_payload()[1]
+        html_part.add_related(logo_bytes, "image", "png", cid="<logo>")
+
+    return message
+
+
+def _marcador(score: dict) -> str:
+    return (
+        f"{score['equipo_local']} {score['goles_local']} - "
+        f"{score['goles_visitante']} {score['equipo_visitante']}"
+    )
+
+
+def build_goal_scored_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    score: dict,
+    goal: dict,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """Aviso de gol (HU-GC-07) con el marcador actualizado."""
+    context = {
+        "nombre": recipient_name,
+        "equipo_local": score["equipo_local"],
+        "equipo_visitante": score["equipo_visitante"],
+        "goles_local": score["goles_local"],
+        "goles_visitante": score["goles_visitante"],
+        "torneo": score["torneo"],
+        "fase": score["fase"],
+        "jugador": goal["jugador"],
+        "equipo": goal["equipo"],
+        "minuto": goal["minuto"],
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"¡Gol de {goal['equipo']}! {_marcador(score)}",
+        "goal_scored",
+        context,
+        logo_bytes,
+    )
+
+
+def build_match_summary_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    summary: dict,
+    goals: list,
+    match_time: datetime,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """Resumen del partido finalizado (HU-GC-07): marcador final y goles."""
+    context = {
+        "nombre": recipient_name,
+        "equipo_local": summary["equipo_local"],
+        "equipo_visitante": summary["equipo_visitante"],
+        "goles_local": summary["goles_local"],
+        "goles_visitante": summary["goles_visitante"],
+        "torneo": summary["torneo"],
+        "fase": summary["fase"],
+        "escenario": summary.get("escenario"),
+        "fecha_hora": format_request_time(match_time),
+        "goles": sorted(goals, key=lambda goal: goal["minuto"]),
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"Final del partido: {_marcador(summary)}",
+        "match_summary",
+        context,
+        logo_bytes,
+    )
+
+
 def load_logo() -> Optional[bytes]:
     try:
         with open(LOGO_FILE, "rb") as handle:

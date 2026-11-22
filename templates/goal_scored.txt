@@ -1,0 +1,16 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+¡Gol de {{ equipo }}! {{ jugador }} anotó en el minuto {{ minuto }}.
+
+  {{ equipo_local }} {{ goles_local }} - {{ goles_visitante }} {{ equipo_visitante }}
+{% if torneo or fase %}
+  {{ torneo }}{% if torneo and fase %} · {% endif %}{{ fase }}
+{% endif %}
+Recibes este aviso porque tienes una boleta o una apuesta para este partido.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.

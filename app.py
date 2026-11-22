@@ -19,7 +19,9 @@ from mailer import (
     GmailMailer,
     MailConfigError,
     MailSendError,
+    build_goal_scored_message,
     build_match_created_message,
+    build_match_summary_message,
     build_password_reset_message,
     build_two_factor_message,
     load_logo,
@@ -39,6 +41,15 @@ MATCH_OPTIONAL = {"escenario", "direccion"}
 RECIPIENT_FIELDS = {"email", "nombre"}
 MAX_MATCH_RECIPIENTS = 200
 MAX_TEXT_LENGTH = 255
+# HU-GC-07: aviso de gol y resumen del partido.
+GOAL_FIELDS = {"destinatarios", "partido", "gol"}
+SUMMARY_FIELDS = {"destinatarios", "partido", "goles"}
+SCORE_FIELDS = {"equipo_local", "equipo_visitante", "goles_local", "goles_visitante", "torneo", "fase"}
+SUMMARY_MATCH_FIELDS = SCORE_FIELDS | {"fecha_hora", "escenario"}
+GOAL_DETAIL_FIELDS = {"jugador", "equipo", "minuto"}
+MAX_GOALS = 100
+MAX_GOAL_MINUTE = 130
+MAX_SCORE = 999
 
 
 def is_short_text(value, allow_empty: bool = False) -> bool:
@@ -67,6 +78,49 @@ def is_valid_email(value) -> bool:
         isinstance(value, str)
         and len(value) <= MAX_EMAIL_LENGTH
         and EMAIL_PATTERN.fullmatch(value) is not None
+    )
+
+
+def is_int_between(value, low: int, high: int) -> bool:
+    """Entero (no booleano) dentro del rango [low, high]."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def is_recipient_list(value) -> bool:
+    return isinstance(value, list) and 1 <= len(value) <= MAX_MATCH_RECIPIENTS
+
+
+def are_valid_recipients(recipients) -> bool:
+    return all(
+        isinstance(item, dict)
+        and set(item) == RECIPIENT_FIELDS
+        and is_valid_email(item["email"])
+        and is_short_text(item["nombre"], allow_empty=True)
+        for item in recipients
+    )
+
+
+def is_valid_score(match, fields: set) -> bool:
+    """Equipos y marcador del partido; torneo y fase pueden ir vacíos."""
+    return (
+        isinstance(match, dict)
+        and set(match) == fields
+        and is_short_text(match["equipo_local"])
+        and is_short_text(match["equipo_visitante"])
+        and is_short_text(match["torneo"], allow_empty=True)
+        and is_short_text(match["fase"], allow_empty=True)
+        and is_int_between(match["goles_local"], 0, MAX_SCORE)
+        and is_int_between(match["goles_visitante"], 0, MAX_SCORE)
+    )
+
+
+def is_valid_goal(goal) -> bool:
+    return (
+        isinstance(goal, dict)
+        and set(goal) == GOAL_DETAIL_FIELDS
+        and is_short_text(goal["jugador"])
+        and is_short_text(goal["equipo"])
+        and is_int_between(goal["minuto"], 0, MAX_GOAL_MINUTE)
     )
 
 
@@ -238,9 +292,8 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
         app.logger.info("Correo de recuperación enviado a %s", mask_email(recipient))
         return jsonify(message="Correo enviado."), 200
 
-    @app.post("/api/partidos/nuevo")
-    def send_match_created():
-        """HU-GC-06: aviso de nuevo partido a los aficionados de los equipos."""
+    def authorize_service():
+        """Configuración, límite por IP y X-Service-Key; None si se puede continuar."""
         if not settings.api_key or not settings.sender:
             app.logger.error("Servicio sin EMAIL_SERVICE_API_KEY o GMAIL_SENDER configurados")
             return error("El servicio de correo no está configurado.", 500)
@@ -253,6 +306,44 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
         if not hmac.compare_digest(provided.encode("utf-8"), settings.api_key.encode("utf-8")):
             app.logger.warning("Solicitud rechazada: clave de servicio inválida")
             return error("No autorizado.", 401)
+        return None
+
+    def send_to_recipients(recipients, build, label: str):
+        """Un correo por destinatario (nadie ve las direcciones de los demás).
+
+        Sin límite por destinatario: un aficionado puede recibir varios avisos seguidos.
+        """
+        sent = 0
+        failed = 0
+        seen = set()
+        for item in recipients:
+            address = item["email"].lower()
+            if address in seen:
+                continue
+            seen.add(address)
+            try:
+                mailer.send(build(item))
+                sent += 1
+            except MailConfigError:
+                app.logger.error("Gmail no está configurado para enviar avisos de %s", label)
+                return error("El servicio de correo no está configurado.", 500)
+            except MailSendError:
+                failed += 1
+                app.logger.error(
+                    "Gmail no pudo enviar el aviso de %s a %s", label, mask_email(item["email"])
+                )
+
+        app.logger.info("Aviso de %s: %d enviados, %d fallidos", label, sent, failed)
+        if sent == 0:
+            return error("No fue posible enviar los correos.", 502)
+        return jsonify(message="Correos enviados.", enviados=sent, fallidos=failed), 200
+
+    @app.post("/api/partidos/nuevo")
+    def send_match_created():
+        """HU-GC-06: aviso de nuevo partido a los aficionados de los equipos."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
 
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or set(payload) != MATCH_FIELDS:
@@ -276,51 +367,99 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
             match.get(field) is None or is_short_text(match[field], allow_empty=True)
             for field in MATCH_OPTIONAL
         )
-        recipients_ok = all(
-            isinstance(item, dict)
-            and set(item) == RECIPIENT_FIELDS
-            and is_valid_email(item["email"])
-            and is_short_text(item["nombre"], allow_empty=True)
-            for item in recipients
-        )
-        if match_time is None or not texts_ok or not recipients_ok:
+        if match_time is None or not texts_ok or not are_valid_recipients(recipients):
             return error("Datos inválidos.", 400)
 
-        # Un correo por destinatario (nadie ve las direcciones de los demás).
-        # Sin límite por destinatario: un aficionado puede recibir varios avisos seguidos.
-        sent = 0
-        failed = 0
-        seen = set()
-        for item in recipients:
-            address = item["email"].lower()
-            if address in seen:
-                continue
-            seen.add(address)
-            try:
-                mailer.send(
-                    build_match_created_message(
-                        to=item["email"],
-                        sender=settings.sender,
-                        recipient_name=item["nombre"],
-                        match=match,
-                        match_time=match_time,
-                        logo_bytes=logo,
-                    )
-                )
-                sent += 1
-            except MailConfigError:
-                app.logger.error("Gmail no está configurado para enviar avisos de partido")
-                return error("El servicio de correo no está configurado.", 500)
-            except MailSendError:
-                failed += 1
-                app.logger.error(
-                    "Gmail no pudo enviar el aviso de partido a %s", mask_email(item["email"])
-                )
+        return send_to_recipients(
+            recipients,
+            lambda item: build_match_created_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                match=match,
+                match_time=match_time,
+                logo_bytes=logo,
+            ),
+            "nuevo partido",
+        )
 
-        app.logger.info("Aviso de nuevo partido: %d enviados, %d fallidos", sent, failed)
-        if sent == 0:
-            return error("No fue posible enviar los correos.", 502)
-        return jsonify(message="Correos enviados.", enviados=sent, fallidos=failed), 200
+    @app.post("/api/partidos/gol")
+    def send_goal_scored():
+        """HU-GC-07: aviso de gol a quienes tienen boleta o apuesta del partido."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != GOAL_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        recipients = payload["destinatarios"]
+        score = payload["partido"]
+        goal = payload["gol"]
+        if (
+            not is_recipient_list(recipients)
+            or not is_valid_score(score, SCORE_FIELDS)
+            or not is_valid_goal(goal)
+            or not are_valid_recipients(recipients)
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            recipients,
+            lambda item: build_goal_scored_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                score=score,
+                goal=goal,
+                logo_bytes=logo,
+            ),
+            "gol",
+        )
+
+    @app.post("/api/partidos/resumen")
+    def send_match_summary():
+        """HU-GC-07: resumen del partido finalizado (marcador y goles)."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != SUMMARY_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        recipients = payload["destinatarios"]
+        summary = payload["partido"]
+        goals = payload["goles"]
+        match_time = (
+            parse_match_time(summary.get("fecha_hora")) if isinstance(summary, dict) else None
+        )
+        if (
+            not is_recipient_list(recipients)
+            or not is_valid_score(summary, SUMMARY_MATCH_FIELDS)
+            or match_time is None
+            or not (summary["escenario"] is None or is_short_text(summary["escenario"]))
+            or not isinstance(goals, list)
+            or len(goals) > MAX_GOALS
+            or not all(is_valid_goal(goal) for goal in goals)
+            or not are_valid_recipients(recipients)
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            recipients,
+            lambda item: build_match_summary_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                summary=summary,
+                goals=goals,
+                match_time=match_time,
+                logo_bytes=logo,
+            ),
+            "resumen de partido",
+        )
 
     return app
 
