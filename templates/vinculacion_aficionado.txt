@@ -1,0 +1,7 @@
+Recupera tu perfil de aficionado en LigaHub
+
+Introduce esta clave en «Recuperar mi perfil» desde la cuenta con la que iniciaste la solicitud.
+
+{{ clave }}
+
+La clave vence en {{ minutes }} minutos. Al confirmarla, tu perfil y tus equipos quedarán vinculados a esa cuenta. Si no solicitaste este cambio, ignora el mensaje y guarda la clave en privado.

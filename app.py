@@ -24,6 +24,7 @@ from mailer import (
     build_match_summary_message,
     build_password_reset_message,
     build_two_factor_message,
+    build_vinculacion_message,
     load_logo,
 )
 from ratelimit import RateLimiter
@@ -307,6 +308,32 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
             app.logger.warning("Solicitud rechazada: clave de servicio inválida")
             return error("No autorizado.", 401)
         return None
+
+    @app.post("/api/aficionados/vinculacion/send")
+    def send_vinculacion():
+        denied = authorize_service()
+        if denied is not None:
+            return denied
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"email", "clave", "expires_minutes"}:
+            return error("Cuerpo inválido.", 400)
+        email, clave, minutes = body["email"], body["clave"], body["expires_minutes"]
+        if (
+            not is_valid_email(email) or not isinstance(clave, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{43}", clave)
+            or not is_int_between(minutes, 1, 30)
+        ):
+            return error("Datos inválidos.", 400)
+        if not limiter.allow(f"to:{email.lower()}", settings.rate_per_recipient, settings.rate_window_seconds):
+            return error("Demasiadas solicitudes.", 429)
+        try:
+            mailer.send(build_vinculacion_message(email, settings.sender, clave, minutes, logo))
+        except MailConfigError:
+            return error("El servicio de correo no está configurado.", 500)
+        except MailSendError:
+            return error("No fue posible enviar el correo.", 502)
+        return jsonify(enviados=1), 200
 
     def send_to_recipients(recipients, build, label: str):
         """Un correo por destinatario (nadie ve las direcciones de los demás).

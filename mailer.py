@@ -112,6 +112,13 @@ def build_password_reset_message(
     return message
 
 
+def build_vinculacion_message(to: str, sender: str, clave: str, minutes: int, logo_bytes=None) -> EmailMessage:
+    return _build_templated_message(
+        to, sender, "Recupera tu perfil de aficionado en LigaHub",
+        "vinculacion_aficionado", {"clave": clave, "minutes": minutes}, logo_bytes,
+    )
+
+
 def build_match_created_message(
     to: str,
     sender: str,
