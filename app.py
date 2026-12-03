@@ -23,6 +23,7 @@ from mailer import (
     build_match_created_message,
     build_match_summary_message,
     build_password_reset_message,
+    build_ticket_paid_message,
     build_two_factor_message,
     load_logo,
 )
@@ -50,6 +51,14 @@ GOAL_DETAIL_FIELDS = {"jugador", "equipo", "minuto"}
 MAX_GOALS = 100
 MAX_GOAL_MINUTE = 130
 MAX_SCORE = 999
+# HU-GE-04: confirmación de la boleta pagada con ePayco.
+TICKET_FIELDS = {"destinatario", "boleta"}
+TICKET_DETAIL_FIELDS = {
+    "codigo", "equipo_local", "equipo_visitante", "fecha_hora",
+    "escenario", "localidad", "precio", "ref_payco",
+}
+TICKET_TEXT_FIELDS = TICKET_DETAIL_FIELDS - {"fecha_hora", "precio"}
+MAX_TICKET_PRICE = 1_000_000_000
 
 
 def is_short_text(value, allow_empty: bool = False) -> bool:
@@ -459,6 +468,47 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
                 logo_bytes=logo,
             ),
             "resumen de partido",
+        )
+
+    @app.post("/api/boletas/confirmacion")
+    def send_ticket_paid():
+        """HU-GE-04: confirmación de la boleta cuando ePayco aprueba el pago."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != TICKET_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        recipient = payload["destinatario"]
+        ticket = payload["boleta"]
+        if not isinstance(ticket, dict) or set(ticket) != TICKET_DETAIL_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        match_time = parse_match_time(ticket["fecha_hora"])
+        price = ticket["precio"]
+        if (
+            match_time is None
+            or not all(is_short_text(ticket[field]) for field in TICKET_TEXT_FIELDS)
+            or isinstance(price, bool)
+            or not isinstance(price, (int, float))
+            or not 0 <= price <= MAX_TICKET_PRICE
+            or not are_valid_recipients([recipient])
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            [recipient],
+            lambda item: build_ticket_paid_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                ticket=ticket,
+                match_time=match_time,
+                logo_bytes=logo,
+            ),
+            "boleta pagada",
         )
 
     return app

@@ -249,6 +249,44 @@ def build_match_summary_message(
     )
 
 
+def format_pesos(valor) -> str:
+    """$ 45.000 (formato colombiano, sin decimales si no los hay)."""
+    entero = int(round(float(valor) * 100))
+    pesos, centavos = divmod(entero, 100)
+    texto = f"{pesos:,}".replace(",", ".")
+    return f"$ {texto},{centavos:02d}" if centavos else f"$ {texto}"
+
+
+def build_ticket_paid_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    ticket: dict,
+    match_time: datetime,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """HU-GE-04: confirmación de la boleta cuando ePayco aprueba el pago."""
+    context = {
+        "nombre": recipient_name,
+        "codigo": ticket["codigo"],
+        "equipo_local": ticket["equipo_local"],
+        "equipo_visitante": ticket["equipo_visitante"],
+        "fecha_hora": format_request_time(match_time),
+        "escenario": ticket["escenario"],
+        "localidad": ticket["localidad"],
+        "precio": format_pesos(ticket["precio"]),
+        "ref_payco": ticket["ref_payco"],
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"Tu boleta para {ticket['equipo_local']} vs {ticket['equipo_visitante']} está confirmada",
+        "ticket_paid",
+        context,
+        logo_bytes,
+    )
+
+
 def load_logo() -> Optional[bytes]:
     try:
         with open(LOGO_FILE, "rb") as handle:
