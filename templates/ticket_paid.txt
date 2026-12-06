@@ -1,0 +1,23 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+ePayco confirmó tu pago. Tu boleta ya está activa:
+
+  {{ equipo_local }} vs {{ equipo_visitante }}
+
+  Fecha:       {{ fecha_hora }}
+  Escenario:   {{ escenario }}
+  Localidad:   {{ localidad }}
+  Valor:       {{ precio }}
+
+  Código de la boleta:   {{ codigo }}
+  Referencia ePayco:     {{ ref_payco }}
+
+Presenta el código de la boleta al ingresar al escenario.
+También puedes consultarla en "Mis boletos" de LigaHub.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.

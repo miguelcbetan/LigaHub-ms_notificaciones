@@ -42,6 +42,16 @@ Respuestas y mecanismo de autenticación: los mismos códigos HTTP y la misma cl
 
 Se envía un correo por destinatario (nadie ve las direcciones de los demás) y se omiten los repetidos. Aplica el límite por IP, pero no el de destinatario. Responde 502 si no se pudo enviar ninguno.
 
+`POST /api/apuestas/registrada` y `POST /api/apuestas/liquidada` (HU-GC-11, los llama ms-business)
+
+| Elemento | Valor |
+|---|---|
+| Cabecera obligatoria | `X-Service-Key: <EMAIL_SERVICE_API_KEY>` |
+| Registrada (JSON) | `{"destinatario":{"email":"ana@dominio.com","nombre":"Ana"},"apuesta":{"codigo":"<uuid>","equipo_local":"Once Caldas","equipo_visitante":"Manizales FC","fecha_hora":"2026-12-06T01:00:00.000Z","seleccion":"Gana Once Caldas","monto":20000,"cuota":2.5,"ganancia_potencial":50000,"metodo_pago":"Visa · **** 4242"}}` |
+| Liquidada (JSON) | `{"destinatario":{...},"apuesta":{"codigo":"<uuid>","equipo_local":"...","equipo_visitante":"...","seleccion":"Empate","monto":20000,"cuota":3,"estado":"GANADA","valor_liquidado":60000,"motivo":null,"marcador":"Once Caldas 1 - 1 Manizales FC"}}` |
+| `estado` | `GANADA` (valor a pagar), `PERDIDA` (valor 0) o `ANULADA` (valor devuelto, con `motivo`) |
+| Respuesta 200 | `{"message":"Correos enviados.","enviados":1,"fallidos":0}` |
+
 ## Estructura
 
 ```

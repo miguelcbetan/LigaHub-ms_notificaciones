@@ -1,0 +1,24 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+Registramos tu apuesta:
+
+  {{ equipo_local }} vs {{ equipo_visitante }}
+  Fecha:       {{ fecha_hora }}
+
+  Tu selección:         {{ seleccion }}
+  Valor apostado:       {{ monto }}
+  Cuota:                {{ cuota }}
+  Ganancia potencial:   {{ ganancia_potencial }}
+  Método de pago:       {{ metodo_pago }}
+
+  Código de la apuesta: {{ codigo }}
+
+Puedes cancelarla en "Mis apuestas" mientras el partido no haya iniciado.
+La cuota queda fija y se usará para liquidar la apuesta.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.

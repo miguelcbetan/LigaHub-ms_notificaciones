@@ -19,10 +19,13 @@ from mailer import (
     GmailMailer,
     MailConfigError,
     MailSendError,
+    build_bet_placed_message,
+    build_bet_settled_message,
     build_goal_scored_message,
     build_match_created_message,
     build_match_summary_message,
     build_password_reset_message,
+    build_ticket_paid_message,
     build_two_factor_message,
     build_vinculacion_message,
     load_logo,
@@ -51,6 +54,28 @@ GOAL_DETAIL_FIELDS = {"jugador", "equipo", "minuto"}
 MAX_GOALS = 100
 MAX_GOAL_MINUTE = 130
 MAX_SCORE = 999
+# HU-GE-04: confirmación de la boleta pagada con ePayco.
+TICKET_FIELDS = {"destinatario", "boleta"}
+TICKET_DETAIL_FIELDS = {
+    "codigo", "equipo_local", "equipo_visitante", "fecha_hora",
+    "escenario", "localidad", "precio", "ref_payco",
+}
+TICKET_TEXT_FIELDS = TICKET_DETAIL_FIELDS - {"fecha_hora", "precio"}
+MAX_TICKET_PRICE = 1_000_000_000
+# HU-GC-11: apuesta registrada y apuesta liquidada.
+BET_FIELDS = {"destinatario", "apuesta"}
+BET_PLACED_FIELDS = {
+    "codigo", "equipo_local", "equipo_visitante", "fecha_hora", "seleccion",
+    "monto", "cuota", "ganancia_potencial", "metodo_pago",
+}
+BET_PLACED_TEXT_FIELDS = {"codigo", "equipo_local", "equipo_visitante", "seleccion", "metodo_pago"}
+BET_SETTLED_FIELDS = {
+    "codigo", "equipo_local", "equipo_visitante", "seleccion", "monto", "cuota",
+    "estado", "valor_liquidado", "motivo", "marcador",
+}
+BET_SETTLED_TEXT_FIELDS = {"codigo", "equipo_local", "equipo_visitante", "seleccion"}
+BET_FINAL_STATES = {"GANADA", "PERDIDA", "ANULADA"}
+MAX_BET_AMOUNT = 1_000_000_000
 
 
 def is_short_text(value, allow_empty: bool = False) -> bool:
@@ -122,6 +147,14 @@ def is_valid_goal(goal) -> bool:
         and is_short_text(goal["jugador"])
         and is_short_text(goal["equipo"])
         and is_int_between(goal["minuto"], 0, MAX_GOAL_MINUTE)
+    )
+
+
+def is_number_between(value, low: float, high: float) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and low <= value <= high
     )
 
 
@@ -486,6 +519,129 @@ def create_app(settings: Optional[Settings] = None, mailer=None) -> Flask:
                 logo_bytes=logo,
             ),
             "resumen de partido",
+        )
+
+    @app.post("/api/boletas/confirmacion")
+    def send_ticket_paid():
+        """HU-GE-04: confirmación de la boleta cuando ePayco aprueba el pago."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != TICKET_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        recipient = payload["destinatario"]
+        ticket = payload["boleta"]
+        if not isinstance(ticket, dict) or set(ticket) != TICKET_DETAIL_FIELDS:
+            return error("Cuerpo inválido.", 400)
+
+        match_time = parse_match_time(ticket["fecha_hora"])
+        price = ticket["precio"]
+        if (
+            match_time is None
+            or not all(is_short_text(ticket[field]) for field in TICKET_TEXT_FIELDS)
+            or isinstance(price, bool)
+            or not isinstance(price, (int, float))
+            or not 0 <= price <= MAX_TICKET_PRICE
+            or not are_valid_recipients([recipient])
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            [recipient],
+            lambda item: build_ticket_paid_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                ticket=ticket,
+                match_time=match_time,
+                logo_bytes=logo,
+            ),
+            "boleta pagada",
+        )
+
+    def read_bet_payload(detail_fields: set):
+        """(destinatario, apuesta) o una respuesta de error."""
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != BET_FIELDS:
+            return None, None, error("Cuerpo inválido.", 400)
+        bet = payload["apuesta"]
+        if not isinstance(bet, dict) or set(bet) != detail_fields:
+            return None, None, error("Cuerpo inválido.", 400)
+        return payload["destinatario"], bet, None
+
+    @app.post("/api/apuestas/registrada")
+    def send_bet_placed():
+        """HU-GC-11: confirmación de la apuesta registrada."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        recipient, bet, rejected = read_bet_payload(BET_PLACED_FIELDS)
+        if rejected is not None:
+            return rejected
+
+        match_time = parse_match_time(bet["fecha_hora"])
+        if (
+            match_time is None
+            or not all(is_short_text(bet[field]) for field in BET_PLACED_TEXT_FIELDS)
+            or not is_number_between(bet["monto"], 0, MAX_BET_AMOUNT)
+            or not is_number_between(bet["cuota"], 1, 1000)
+            or not is_number_between(bet["ganancia_potencial"], 0, MAX_BET_AMOUNT * 1000)
+            or not are_valid_recipients([recipient])
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            [recipient],
+            lambda item: build_bet_placed_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                bet=bet,
+                match_time=match_time,
+                logo_bytes=logo,
+            ),
+            "apuesta registrada",
+        )
+
+    @app.post("/api/apuestas/liquidada")
+    def send_bet_settled():
+        """HU-GC-11: resultado de la liquidación de la apuesta."""
+        rejected = authorize_service()
+        if rejected is not None:
+            return rejected
+
+        recipient, bet, rejected = read_bet_payload(BET_SETTLED_FIELDS)
+        if rejected is not None:
+            return rejected
+
+        if (
+            bet["estado"] not in BET_FINAL_STATES
+            or not all(is_short_text(bet[field]) for field in BET_SETTLED_TEXT_FIELDS)
+            or not all(
+                bet[field] is None or is_short_text(bet[field])
+                for field in ("motivo", "marcador")
+            )
+            or not is_number_between(bet["monto"], 0, MAX_BET_AMOUNT)
+            or not is_number_between(bet["cuota"], 1, 1000)
+            or not is_number_between(bet["valor_liquidado"], 0, MAX_BET_AMOUNT * 1000)
+            or not are_valid_recipients([recipient])
+        ):
+            return error("Datos inválidos.", 400)
+
+        return send_to_recipients(
+            [recipient],
+            lambda item: build_bet_settled_message(
+                to=item["email"],
+                sender=settings.sender,
+                recipient_name=item["nombre"],
+                bet=bet,
+                logo_bytes=logo,
+            ),
+            "apuesta liquidada",
         )
 
     return app

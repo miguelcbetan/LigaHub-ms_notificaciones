@@ -256,6 +256,122 @@ def build_match_summary_message(
     )
 
 
+def format_pesos(valor) -> str:
+    """$ 45.000 (formato colombiano, sin decimales si no los hay)."""
+    entero = int(round(float(valor) * 100))
+    pesos, centavos = divmod(entero, 100)
+    texto = f"{pesos:,}".replace(",", ".")
+    return f"$ {texto},{centavos:02d}" if centavos else f"$ {texto}"
+
+
+def build_ticket_paid_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    ticket: dict,
+    match_time: datetime,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """HU-GE-04: confirmación de la boleta cuando ePayco aprueba el pago."""
+    context = {
+        "nombre": recipient_name,
+        "codigo": ticket["codigo"],
+        "equipo_local": ticket["equipo_local"],
+        "equipo_visitante": ticket["equipo_visitante"],
+        "fecha_hora": format_request_time(match_time),
+        "escenario": ticket["escenario"],
+        "localidad": ticket["localidad"],
+        "precio": format_pesos(ticket["precio"]),
+        "ref_payco": ticket["ref_payco"],
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"Tu boleta para {ticket['equipo_local']} vs {ticket['equipo_visitante']} está confirmada",
+        "ticket_paid",
+        context,
+        logo_bytes,
+    )
+
+
+def format_cuota(valor) -> str:
+    """2.5 -> "2,50" (cuota decimal con coma)."""
+    return f"{float(valor):.2f}".replace(".", ",")
+
+
+def build_bet_placed_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    bet: dict,
+    match_time: datetime,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """HU-GC-11: confirmación de la apuesta registrada."""
+    context = {
+        "nombre": recipient_name,
+        "codigo": bet["codigo"],
+        "equipo_local": bet["equipo_local"],
+        "equipo_visitante": bet["equipo_visitante"],
+        "fecha_hora": format_request_time(match_time),
+        "seleccion": bet["seleccion"],
+        "monto": format_pesos(bet["monto"]),
+        "cuota": format_cuota(bet["cuota"]),
+        "ganancia_potencial": format_pesos(bet["ganancia_potencial"]),
+        "metodo_pago": bet["metodo_pago"],
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"Apuesta registrada: {bet['equipo_local']} vs {bet['equipo_visitante']}",
+        "bet_placed",
+        context,
+        logo_bytes,
+    )
+
+
+# HU-GC-11: textos del correo de liquidación según el estado final.
+_BET_SETTLED_TEXTS = {
+    "GANADA": ("¡Ganaste tu apuesta!", "Ganada", "Valor a pagar"),
+    "PERDIDA": ("Tu apuesta no resultó ganadora.", "Perdida", "Valor a pagar"),
+    "ANULADA": ("Tu apuesta fue anulada.", "Anulada", "Valor devuelto"),
+}
+
+
+def build_bet_settled_message(
+    to: str,
+    sender: str,
+    recipient_name: str,
+    bet: dict,
+    logo_bytes: Optional[bytes] = None,
+) -> EmailMessage:
+    """HU-GC-11: resultado de la liquidación (ganada, perdida o anulada)."""
+    titular, estado, etiqueta_valor = _BET_SETTLED_TEXTS[bet["estado"]]
+    context = {
+        "nombre": recipient_name,
+        "titular": titular,
+        "codigo": bet["codigo"],
+        "equipo_local": bet["equipo_local"],
+        "equipo_visitante": bet["equipo_visitante"],
+        "seleccion": bet["seleccion"],
+        "monto": format_pesos(bet["monto"]),
+        "cuota": format_cuota(bet["cuota"]),
+        "estado": estado,
+        "etiqueta_valor": etiqueta_valor,
+        "valor_liquidado": format_pesos(bet["valor_liquidado"]),
+        "motivo": bet["motivo"],
+        "marcador": bet["marcador"],
+    }
+    return _build_templated_message(
+        to,
+        sender,
+        f"Apuesta {estado.lower()}: {bet['equipo_local']} vs {bet['equipo_visitante']}",
+        "bet_settled",
+        context,
+        logo_bytes,
+    )
+
+
 def load_logo() -> Optional[bytes]:
     try:
         with open(LOGO_FILE, "rb") as handle:

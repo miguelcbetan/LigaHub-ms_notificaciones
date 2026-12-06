@@ -1,0 +1,24 @@
+LigaHub · Gestión deportiva
+============================
+
+¡Hola{% if nombre %}, {{ nombre }}{% endif %}!
+
+{{ titular }}
+
+  {{ equipo_local }} vs {{ equipo_visitante }}
+  {% if marcador %}Resultado oficial: {{ marcador }}{% else %}Partido sin resultado{% endif %}
+
+  Tu selección:     {{ seleccion }}
+  Valor apostado:   {{ monto }}
+  Cuota:            {{ cuota }}
+  Estado:           {{ estado }}
+  {{ etiqueta_valor }}: {{ valor_liquidado }}
+{% if motivo %}  Motivo:           {{ motivo }}
+{% endif %}
+  Código de la apuesta: {{ codigo }}
+
+Consulta el detalle de tus apuestas en "Mis apuestas" de LigaHub.
+
+--
+© 2026 LigaHub · Hecho con pasión cafetera
+Este es un mensaje automático; no respondas a este correo.
