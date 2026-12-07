@@ -1,0 +1,13 @@
+.env
+.env.*
+credentials/
+*.pickle
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+pytest.ini
+requirements-dev.txt
+.git
